@@ -20,6 +20,7 @@ export default function Chat({ username }: ChatProps) {
   const [socket, setSocket] = useState<WebSocket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const messageIdCounter = useRef(0);
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -30,24 +31,108 @@ export default function Chat({ username }: ChatProps) {
   }, [messages]);
 
   useEffect(() => {
+    // Only run on client side
+    if (typeof window === 'undefined') return;
+    
     const wsUrl = 'ws://localhost:3001';
-    /*
-    *   Requirements:
-    *   - Create a new WebSocket connection using the wsUrl variable
-    *   - Add handling for the following events:
-    *     - onopen
-    *     - onclose
-    *     - onerror
-    *     - onmessage
-    *   - When a user sends a message, the system should broadcast the message to all connected users. (message type)
-    *   - When a user connects to the chat, the system should broadcast a message to all connected users. (announcement type)
-    *   - When a user disconnects from the chat, the system should broadcast a message to all connected users. (announcement type)
-    */
+    
+    // Create WebSocket connection
+    const ws = new WebSocket(wsUrl);
+    
+    // Handle connection open
+    ws.onopen = () => {
+      console.log('WebSocket connected');
+      setIsConnected(true);
+      
+      // Send join message
+      ws.send(JSON.stringify({
+        type: 'join',
+        username: username
+      }));
+    };
+    
+    // Handle connection close
+    ws.onclose = () => {
+      console.log('WebSocket disconnected');
+      setIsConnected(false);
+    };
+    
+    // Handle connection errors
+    ws.onerror = (error) => {
+      console.error('WebSocket error:', error);
+      setIsConnected(false);
+    };
+    
+    // Handle incoming messages
+    ws.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        
+        switch (data.type) {
+          case 'message':
+            // Regular chat message
+            setMessages(prev => [...prev, {
+              id: data.id,
+              username: data.username,
+              message: data.message,
+              timestamp: data.timestamp,
+              type: 'message'
+            }]);
+            break;
+            
+          case 'userJoined':
+            // User joined announcement
+            setMessages(prev => [...prev, {
+              id: Date.now() + Math.random(),
+              username: 'System',
+              message: `${data.username} joined the chat`,
+              timestamp: new Date().toISOString(),
+              type: 'announcement'
+            }]);
+            break;
+            
+          case 'userLeft':
+            // User left announcement
+            setMessages(prev => [...prev, {
+              id: Date.now() + Math.random(),
+              username: 'System',
+              message: `${data.username} left the chat`,
+              timestamp: new Date().toISOString(),
+              type: 'announcement'
+            }]);
+            break;
+            
+          default:
+            console.log('Unknown message type:', data.type);
+        }
+      } catch (error) {
+        console.error('Error parsing message:', error);
+      }
+    };
+    
+    // Store WebSocket instance
+    setSocket(ws);
+    
+    // Cleanup on unmount
+    return () => {
+      ws.close();
+    };
   }, [username]);
 
   const sendMessage = (e: React.FormEvent) => {
     e.preventDefault();
-    // TODO: Implement sendMessage function
+    
+    // Check if socket is connected and message is not empty
+    if (socket && socket.readyState === WebSocket.OPEN && newMessage.trim()) {
+      // Send message through WebSocket
+      socket.send(JSON.stringify({
+        type: 'message',
+        message: newMessage.trim()
+      }));
+      
+      // Clear input field
+      setNewMessage('');
+    }
   };
 
   const formatTime = (timestamp: string) => {
